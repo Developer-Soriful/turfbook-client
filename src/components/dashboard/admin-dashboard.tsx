@@ -27,7 +27,9 @@ import {
 } from "@/components/dashboard/dashboard-ui";
 import {
   ApiError,
+  BOOKING_STATUSES,
   getAdminDashboard,
+  listAdminBookings,
   listAdminPayments,
   listAdminTurfs,
   listUsers,
@@ -47,11 +49,13 @@ import {
 } from "@/lib/dashboard";
 import { formatCurrency, roleLabel } from "@/lib/format";
 import type {
+  AdminBooking,
   AdminDashboard as AdminDashboardData,
   AdminPayment,
   AdminPaymentListQuery,
   AdminTurf,
   AdminUser,
+  BookingStatus,
   DashboardActivity,
   PaginationMeta,
   PaymentStatus,
@@ -59,7 +63,7 @@ import type {
   UserRole,
 } from "@/types/api";
 
-type AdminTab = "overview" | "users" | "turfs" | "payments";
+type AdminTab = "overview" | "users" | "turfs" | "bookings" | "payments";
 
 const EMPTY_USER_META: PaginationMeta = {
   page: 1,
@@ -175,6 +179,15 @@ export function AdminDashboard() {
   const [turfStatusFilter, setTurfStatusFilter] = useState<TurfStatus | "">("");
   const [turfLoading, setTurfLoading] = useState(true);
   const [turfError, setTurfError] = useState<string | null>(null);
+
+  const [bookings, setBookings] = useState<AdminBooking[]>([]);
+  const [bookingMeta, setBookingMeta] = useState<PaginationMeta>(EMPTY_USER_META);
+  const [bookingPage, setBookingPage] = useState(1);
+  const [bookingSearchInput, setBookingSearchInput] = useState("");
+  const [bookingSearch, setBookingSearch] = useState("");
+  const [bookingStatusFilter, setBookingStatusFilter] = useState<BookingStatus | "">("");
+  const [bookingLoading, setBookingLoading] = useState(true);
+  const [bookingError, setBookingError] = useState<string | null>(null);
 
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [paymentMeta, setPaymentMeta] = useState<PaginationMeta>(EMPTY_USER_META);
@@ -297,6 +310,37 @@ export function AdminDashboard() {
   useEffect(() => {
     let active = true;
 
+    listAdminBookings({
+      page: bookingPage,
+      limit: 10,
+      search: bookingSearch || undefined,
+      status: bookingStatusFilter || undefined,
+    })
+      .then((result) => {
+        if (active) {
+          setBookings(result.bookings);
+          setBookingMeta(result.meta);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setBookingError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setBookingLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [bookingPage, bookingSearch, bookingStatusFilter, refreshKey]);
+
+  useEffect(() => {
+    let active = true;
+
     listAdminPayments({
       page: paymentPage,
       limit: 10,
@@ -334,9 +378,30 @@ export function AdminDashboard() {
     setUserError(null);
     setTurfLoading(true);
     setTurfError(null);
+    setBookingLoading(true);
+    setBookingError(null);
     setPaymentLoading(true);
     setPaymentError(null);
     setRefreshKey((value) => value + 1);
+  }
+
+  function changeBookingPage(nextPage: number) {
+    setBookingLoading(true);
+    setBookingError(null);
+    setBookingPage(nextPage);
+  }
+
+  function submitBookingSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextSearch = bookingSearchInput.trim();
+    setBookingLoading(true);
+    setBookingError(null);
+    if (nextSearch === bookingSearch && bookingPage === 1) {
+      setRefreshKey((value) => value + 1);
+      return;
+    }
+    setBookingSearch(nextSearch);
+    setBookingPage(1);
   }
 
   function changeUserPage(nextPage: number) {
@@ -507,6 +572,7 @@ export function AdminDashboard() {
     { id: "overview", label: "Overview" },
     { id: "users", label: "Users", count: dashboard?.totalUsers },
     { id: "turfs", label: "Turfs", count: dashboard?.totalTurfs },
+    { id: "bookings", label: "Bookings", count: dashboard?.totalBookings },
     { id: "payments", label: "Payments" },
   ];
 
@@ -529,11 +595,21 @@ export function AdminDashboard() {
           type="button"
           className="btn-secondary w-fit px-5 py-2.5 text-sm"
           onClick={refresh}
-          disabled={dashboardLoading || userLoading || turfLoading || paymentLoading}
+          disabled={
+            dashboardLoading ||
+            userLoading ||
+            turfLoading ||
+            bookingLoading ||
+            paymentLoading
+          }
         >
           <RefreshCw
             className={`h-4 w-4 ${
-              dashboardLoading || userLoading || turfLoading || paymentLoading
+              dashboardLoading ||
+              userLoading ||
+              turfLoading ||
+              bookingLoading ||
+              paymentLoading
                 ? "animate-spin"
                 : ""
             }`}
@@ -1141,6 +1217,196 @@ export function AdminDashboard() {
                 meta={turfMeta}
                 onPageChange={changeTurfPage}
                 disabled={turfLoading}
+              />
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {tab === "bookings" ? (
+        <section className="mt-6" role="tabpanel">
+          <div className="card p-5 sm:p-7">
+            <div>
+              <h2 className="text-xl font-extrabold tracking-tight text-slate-950">
+                All bookings
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Monitor bookings across all players, owners, and turfs.
+              </p>
+            </div>
+
+            <div className="mt-5 flex flex-col gap-3 lg:flex-row lg:items-center">
+              <form
+                onSubmit={submitBookingSearch}
+                className="flex flex-1 gap-2"
+                role="search"
+              >
+                <div className="relative flex-1">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <label htmlFor="admin-booking-search" className="sr-only">
+                    Search bookings
+                  </label>
+                  <input
+                    id="admin-booking-search"
+                    type="search"
+                    className="input-field h-11 pl-10"
+                    placeholder="Search by turf, player, or location…"
+                    value={bookingSearchInput}
+                    onChange={(event) => setBookingSearchInput(event.target.value)}
+                  />
+                </div>
+                <button type="submit" className="btn-primary px-4 py-2 text-sm">
+                  Search
+                </button>
+              </form>
+
+              <div>
+                <label htmlFor="admin-booking-status" className="sr-only">
+                  Filter bookings by status
+                </label>
+                <select
+                  id="admin-booking-status"
+                  className="input-field h-11 w-full min-w-44 sm:w-auto"
+                  value={bookingStatusFilter}
+                  onChange={(event) => {
+                    setBookingLoading(true);
+                    setBookingError(null);
+                    setBookingStatusFilter(event.target.value as BookingStatus | "");
+                    setBookingPage(1);
+                  }}
+                >
+                  <option value="">All statuses</option>
+                  {BOOKING_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {bookingStatusMeta(status).label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-5">
+              {bookingError ? (
+                <ErrorBlock message={bookingError} onRetry={refresh} />
+              ) : bookingLoading && bookings.length === 0 ? (
+                <LoadingBlock label="Loading bookings…" />
+              ) : bookings.length === 0 ? (
+                <EmptyBlock
+                  title="No bookings found"
+                  description="No bookings match the current search and filters."
+                  action={
+                    bookingSearch || bookingStatusFilter ? (
+                      <button
+                        type="button"
+                        className="btn-secondary px-4 py-2 text-xs"
+                        onClick={() => {
+                          setBookingLoading(true);
+                          setBookingError(null);
+                          setBookingSearchInput("");
+                          setBookingSearch("");
+                          setBookingStatusFilter("");
+                          setBookingPage(1);
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div
+                  className={`space-y-4 ${bookingLoading ? "opacity-60" : ""}`}
+                  aria-busy={bookingLoading}
+                >
+                  {bookings.map((booking) => {
+                    const meta = bookingStatusMeta(booking.status);
+
+                    return (
+                      <article
+                        key={booking.id}
+                        className="rounded-2xl border border-slate-200 bg-white p-5"
+                      >
+                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-base font-extrabold tracking-tight text-slate-950">
+                                {booking.turf.name}
+                              </h3>
+                              <StatusBadge label={meta.label} tone={meta.tone} />
+                            </div>
+                            <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500">
+                              <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              {booking.turf.location}
+                            </p>
+                            <p className="mt-2 text-sm text-slate-700">
+                              Player:{" "}
+                              <span className="font-semibold text-slate-900">
+                                {booking.player.name}
+                              </span>
+                              <span className="text-slate-500">
+                                {" "}
+                                · {booking.player.email}
+                              </span>
+                            </p>
+                            <p className="mt-0.5 text-sm text-slate-600">
+                              Owner:{" "}
+                              <span className="font-semibold text-slate-800">
+                                {booking.owner.name}
+                              </span>
+                              <span className="text-slate-500">
+                                {" "}
+                                · {booking.owner.email}
+                              </span>
+                            </p>
+                            <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                              <div>
+                                <dt className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                                  Session
+                                </dt>
+                                <dd className="mt-0.5 font-semibold text-slate-800">
+                                  {formatDateTime(booking.startAt)}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                                  Created
+                                </dt>
+                                <dd className="mt-0.5 font-semibold text-slate-800">
+                                  {formatDateTime(booking.createdAt)}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                                  Booking ID
+                                </dt>
+                                <dd className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
+                                  {booking.id}
+                                </dd>
+                              </div>
+                            </dl>
+                          </div>
+
+                          <div className="shrink-0 lg:text-right">
+                            <p className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                              Total
+                            </p>
+                            <p className="mt-1 text-xl font-black tracking-tight text-slate-950">
+                              {formatCurrency(booking.totalAmount)}
+                            </p>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+              <PaginationControls
+                meta={bookingMeta}
+                onPageChange={changeBookingPage}
+                disabled={bookingLoading}
               />
             </div>
           </div>

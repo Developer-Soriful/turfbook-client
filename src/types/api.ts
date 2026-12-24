@@ -94,6 +94,15 @@ export type PaymentStatus =
 
 export type TurfStatus = "DRAFT" | "PUBLISHED" | "INACTIVE";
 
+export type NotificationType =
+  | "BOOKING_CREATED"
+  | "BOOKING_APPROVED"
+  | "BOOKING_REJECTED"
+  | "BOOKING_CANCELLED"
+  | "PAYMENT_SUCCESS"
+  | "PAYMENT_FAILED"
+  | "BOOKING_COMPLETED";
+
 export interface BookingUserSummary {
   id: string;
   name: string;
@@ -271,11 +280,15 @@ export interface AdminTurfListQuery extends OwnerTurfListQuery {
   ownerId?: string;
 }
 
-export interface AdminPayment {
+export interface TurfImageWriteInput {
+  storageKey: string;
+  sortOrder?: number;
+  altText?: string | null;
+}
+
+export interface PlayerPayment {
   id: string;
   bookingId: string;
-  transactionId: string | null;
-  gateway: "SSLCOMMERZ";
   amount: number;
   currency: string;
   status: PaymentStatus;
@@ -293,6 +306,19 @@ export interface AdminPayment {
       location: string;
     };
   };
+}
+
+export interface PlayerPaymentListQuery {
+  page?: number;
+  limit?: number;
+  status?: PaymentStatus;
+  sortBy?: "createdAt" | "updatedAt" | "amount" | "status";
+  sortOrder?: SortOrder;
+}
+
+export interface AdminPayment extends PlayerPayment {
+  transactionId: string;
+  gateway: "SSLCOMMERZ";
   player: BookingUserSummary;
 }
 
@@ -314,4 +340,30 @@ export interface UserListQuery {
   isBlocked?: "true" | "false";
   sortBy?: "createdAt" | "updatedAt" | "name" | "email" | "role" | "isBlocked";
   sortOrder?: SortOrder;
+}
+
+export interface Notification {
+  id: string;
+  userId: string;
+  type: NotificationType;
+  message: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationListQuery {
+  page?: number;
+  limit?: number;
+  unread?: boolean;
+  sortBy?: "createdAt" | "readAt";
+  sortOrder?: "asc" | "desc";
+}
+
+export interface NotificationReadInput {
+  read: boolean;
+}
+
+export interface CreateNotificationInput {
+  type: NotificationType;
+  message: string;
 }

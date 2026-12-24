@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   CalendarDays,
@@ -27,10 +27,16 @@ import {
   ApiError,
   BOOKING_STATUSES,
   cancelBookingRequest,
+  createNotification,
+  deleteNotification,
   getPlayerBooking,
   getPlayerDashboard,
   initiatePaymentRequest,
+  listNotifications,
+  markNotificationRead,
   listPlayerBookings,
+  listPlayerPayments,
+  PAYMENT_STATUSES,
 } from "@/lib/api";
 import {
   bookingStatusMeta,
@@ -40,15 +46,19 @@ import {
   formatDateTime,
   isActivePaymentAttempt,
   paymentStatusLabel,
+  paymentStatusMeta,
 } from "@/lib/dashboard";
 import { formatCurrency } from "@/lib/format";
 import type {
   BookingStatus,
+  Notification,
+  NotificationType as ClientNotificationType,
   PaginationMeta,
   PaymentDto,
   PaymentStatus,
   PlayerBooking,
   PlayerDashboard as PlayerDashboardData,
+  PlayerPayment,
 } from "@/types/api";
 
 const EMPTY_META: PaginationMeta = {
@@ -136,6 +146,22 @@ export function PlayerDashboard() {
   );
   const [payments, setPayments] = useState<Record<string, PaymentDto>>({});
   const [paymentConflicts, setPaymentConflicts] = useState<Record<string, boolean>>({});
+  const [paymentHistory, setPaymentHistory] = useState<PlayerPayment[]>([]);
+  const [paymentMeta, setPaymentMeta] = useState<PaginationMeta>(EMPTY_META);
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<PaymentStatus | "">("");
+  const [paymentHistoryLoading, setPaymentHistoryLoading] = useState(true);
+  const [paymentHistoryError, setPaymentHistoryError] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notificationsMeta, setNotificationsMeta] = useState<PaginationMeta>(EMPTY_META);
+  const [notificationsLoading, setNotificationsLoading] = useState(true);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
+  const [notificationsPage, setNotificationsPage] = useState(1);
+  const [creationType, setCreationType] = useState<ClientNotificationType>("BOOKING_CREATED");
+  const [creationMessage, setCreationMessage] = useState("");
+  const [notificationBusyId, setNotificationBusyId] = useState<string | null>(null);
+  const [notificationActionError, setNotificationActionError] = useState<string | null>(null);
+  const [creatingNotification, setCreatingNotification] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -192,13 +218,132 @@ export function PlayerDashboard() {
     };
   }, [page, statusFilter, refreshKey]);
 
+  useEffect(() => {
+    let active = true;
+
+    listPlayerPayments({
+      page: paymentPage,
+      limit: 10,
+      status: paymentStatusFilter || undefined,
+    })
+      .then((result) => {
+        if (active) {
+          setPaymentHistory(result.payments);
+          setPaymentMeta(result.meta);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setPaymentHistoryError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setPaymentHistoryLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [paymentPage, paymentStatusFilter, refreshKey]);
+
+  useEffect(() => {
+    let active = true;
+
+    listNotifications({ page: notificationsPage, limit: 20 })
+      .then((result) => {
+        if (active) {
+          setNotifications(result.notifications);
+          setNotificationsMeta(result.meta);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setNotificationsError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setNotificationsLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [notificationsPage, refreshKey]);
+
+  async function handleMarkNotificationRead(
+    notificationId: string,
+    read: boolean,
+  ) {
+    setNotificationBusyId(notificationId);
+    setNotificationActionError(null);
+    try {
+      const updated = await markNotificationRead(notificationId, { read });
+      setNotifications((current) =>
+        current.map((n) => (n.id === notificationId ? updated : n)),
+      );
+    } catch (error: unknown) {
+      setNotificationActionError(errorMessage(error));
+    } finally {
+      setNotificationBusyId(null);
+    }
+  }
+
+  async function handleDeleteNotification(notificationId: string) {
+    setNotificationBusyId(notificationId);
+    setNotificationActionError(null);
+    try {
+      await deleteNotification(notificationId);
+      setNotifications((current) =>
+        current.filter((n) => n.id !== notificationId),
+      );
+      setNotificationsPage(1);
+    } catch (error: unknown) {
+      setNotificationActionError(errorMessage(error));
+    } finally {
+      setNotificationBusyId(null);
+    }
+  }
+
+  async function handleCreateNotification(event: FormEvent) {
+    event.preventDefault();
+    setCreatingNotification(true);
+    setNotificationActionError(null);
+    try {
+      const created = await createNotification({
+        type: creationType,
+        message: creationMessage.trim(),
+      });
+      setNotifications((current) => [created, ...current]);
+      setCreationMessage("");
+      setNotificationBusyId(null);
+    } catch (error: unknown) {
+      setNotificationActionError(errorMessage(error));
+    } finally {
+      setCreatingNotification(false);
+    }
+  }
+
   function refresh() {
     setDashboardLoading(true);
     setDashboardError(null);
     setListLoading(true);
     setListError(null);
+    setNotificationsLoading(true);
+    setNotificationsError(null);
+    setPaymentHistoryLoading(true);
+    setPaymentHistoryError(null);
     setPaymentConflicts({});
     setRefreshKey((value) => value + 1);
+  }
+
+  function changePaymentPage(nextPage: number) {
+    setPaymentHistoryLoading(true);
+    setPaymentHistoryError(null);
+    setPaymentPage(nextPage);
   }
 
   function changePage(nextPage: number) {
@@ -552,6 +697,289 @@ export function PlayerDashboard() {
             onPageChange={changePage}
             disabled={listLoading}
           />
+        </div>
+      </section>
+
+      <section className="card mt-8 p-5 sm:p-7">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-extrabold tracking-tight text-slate-950">
+              Payment history
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              All payment attempts recorded for your bookings.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="player-payment-status" className="sr-only">
+              Filter payment history by status
+            </label>
+            <select
+              id="player-payment-status"
+              className="input-field h-10 w-full min-w-44 sm:w-auto"
+              value={paymentStatusFilter}
+              onChange={(event) => {
+                setPaymentHistoryLoading(true);
+                setPaymentHistoryError(null);
+                setPaymentStatusFilter(event.target.value as PaymentStatus | "");
+                setPaymentPage(1);
+              }}
+            >
+              <option value="">All statuses</option>
+              {PAYMENT_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {paymentStatusMeta(status).label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="mt-5">
+          {paymentHistoryError ? (
+            <ErrorBlock message={paymentHistoryError} onRetry={refresh} />
+          ) : paymentHistoryLoading && paymentHistory.length === 0 ? (
+            <LoadingBlock label="Loading payment history…" />
+          ) : paymentHistory.length === 0 ? (
+            <EmptyBlock
+              title="No payment attempts found"
+              description={
+                paymentStatusFilter
+                  ? "No payment attempts match the selected status."
+                  : "Payment attempts will appear here once you initiate checkout for an approved booking."
+              }
+              action={
+                paymentStatusFilter ? (
+                  <button
+                    type="button"
+                    className="btn-secondary px-4 py-2 text-xs"
+                    onClick={() => {
+                      setPaymentHistoryLoading(true);
+                      setPaymentHistoryError(null);
+                      setPaymentStatusFilter("");
+                      setPaymentPage(1);
+                    }}
+                  >
+                    Clear filter
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div
+              className={`space-y-3 ${paymentHistoryLoading ? "opacity-60" : ""}`}
+              aria-busy={paymentHistoryLoading}
+            >
+              {paymentHistory.map((item) => {
+                const statusMeta = paymentStatusMeta(item.status);
+                const bookingMeta = bookingStatusMeta(item.booking.status);
+
+                return (
+                  <article
+                    key={item.id}
+                    className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge label={statusMeta.label} tone={statusMeta.tone} />
+                        <StatusBadge
+                          label={`Booking Â· ${bookingMeta.label}`}
+                          tone={bookingMeta.tone}
+                        />
+                      </div>
+                      <p className="mt-2 text-sm font-bold text-slate-900">
+                        {item.booking.turf.name}
+                        <span className="font-normal text-slate-500">
+                          {" "}
+                          · {item.booking.turf.location}
+                        </span>
+                      </p>
+                      <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1.5 text-xs text-slate-600">
+                        <div>
+                          <dt className="font-bold tracking-wide text-slate-400 uppercase">
+                            Created
+                          </dt>
+                          <dd className="mt-0.5 font-semibold text-slate-800">
+                            {formatDateTime(item.createdAt)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-bold tracking-wide text-slate-400 uppercase">
+                            Verified
+                          </dt>
+                          <dd className="mt-0.5 font-semibold text-slate-800">
+                            {formatDateTime(item.verifiedAt)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                    <div className="shrink-0 sm:text-right">
+                      <p className="text-lg font-black tracking-tight text-slate-950">
+                        {formatCurrency(item.amount)}
+                      </p>
+                      <p className="text-xs font-semibold text-slate-500">
+                        {item.currency}
+                      </p>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+          <PaginationControls
+            meta={paymentMeta}
+            onPageChange={changePaymentPage}
+            disabled={paymentHistoryLoading}
+          />
+        </div>
+      </section>
+
+      <section className="card mt-8 p-5 sm:p-7">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-extrabold tracking-tight text-slate-950">
+              Notifications
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Your activity notifications. Mark as read or dismiss any time.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-5">
+          {notificationsError ? (
+            <ErrorBlock message={notificationsError} onRetry={refresh} />
+          ) : notificationsLoading && notifications.length === 0 ? (
+            <LoadingBlock label="Loading notifications…" />
+          ) : notifications.length === 0 ? (
+            <EmptyBlock
+              title="No notifications yet"
+              description="Notifications will appear here when a booking or payment event occurs."
+            />
+          ) : (
+            <>
+              <div className="mt-4 flex flex-col gap-2">
+                <label htmlFor="notification-type" className="sr-only">
+                  Notification type
+                </label>
+                <select
+                  id="notification-type"
+                  className="input-field h-10 w-full sm:w-auto"
+                  value={creationType}
+                  onChange={(event) =>
+                    setCreationType(event.target.value as ClientNotificationType)
+                  }
+                >
+                  {[
+                    "BOOKING_CREATED",
+                    "BOOKING_APPROVED",
+                    "BOOKING_REJECTED",
+                    "BOOKING_CANCELLED",
+                    "PAYMENT_SUCCESS",
+                    "PAYMENT_FAILED",
+                    "BOOKING_COMPLETED",
+                  ].map((type) => (
+                    <option key={type} value={type}>
+                      {type}
+                    </option>
+                  ))}
+                </select>
+                <label htmlFor="notification-message" className="sr-only">
+                  Notification message
+                </label>
+                <input
+                  id="notification-message"
+                  className="input-field h-10 w-full sm:w-auto"
+                  placeholder="Message"
+                  value={creationMessage}
+                  onChange={(event) => setCreationMessage(event.target.value)}
+                />
+                <button
+                  type="submit"
+                  disabled={creatingNotification}
+                  className="btn-primary px-4 py-2 text-sm"
+                  onClick={handleCreateNotification}
+                >
+                  {creatingNotification ? "Creating…" : "Create notification"}
+                </button>
+              </div>
+
+              <div className="mt-5 space-y-2">
+                {notifications.map((notification) => {
+                  const isRead = notification.readAt !== null;
+                  const busy = notificationBusyId === notification.id;
+                  return (
+                    <article
+                      key={notification.id}
+                      className={`flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between ${isRead ? "bg-slate-50 opacity-90" : ""}`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold ${
+                              isRead
+                                ? "border-slate-200 bg-slate-100 text-slate-600"
+                                : "border-emerald-100 bg-emerald-50 text-emerald-700"
+                            }`}
+                          >
+                            {isRead ? "Read" : "Unread"}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                            {notification.type}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-sm text-slate-700">
+                          {notification.message}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {formatDateTime(notification.createdAt)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 sm:shrink-0">
+                        {!isRead ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleMarkNotificationRead(notification.id, true)}
+                            className="inline-flex items-center justify-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-60"
+                          >
+                            {busy ? "Marking…" : "Mark read"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleMarkNotificationRead(notification.id, false)}
+                            className="inline-flex items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-100 disabled:opacity-60"
+                          >
+                            {busy ? "Marking…" : "Mark unread"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleDeleteNotification(notification.id)}
+                          className="inline-flex items-center justify-center gap-2 rounded-full border border-rose-200 bg-white px-3 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-60"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+              {notificationActionError && (
+                <p className="mt-2 text-sm text-rose-700">
+                  {notificationActionError}
+                </p>
+              )}
+              <PaginationControls
+                meta={notificationsMeta}
+                onPageChange={setNotificationsPage}
+                disabled={notificationsLoading}
+              />
+            </>
+          )}
         </div>
       </section>
 

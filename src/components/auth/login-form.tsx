@@ -13,9 +13,10 @@ import {
   loginSchema,
   type LoginFormValues,
 } from "@/lib/auth-schemas";
+import { resolvePostLoginPath } from "@/lib/navigation";
 
 export function LoginForm({ nextPath }: { nextPath: string }) {
-  const { login, loginWithGoogle, status } = useAuth();
+  const { user, login, loginWithGoogle, status } = useAuth();
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
   const {
@@ -28,18 +29,18 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
   });
 
   useEffect(() => {
-    if (status === "authenticated") {
-      router.replace(nextPath);
+    if (status === "authenticated" && user) {
+      router.replace(resolvePostLoginPath(nextPath, user.role));
       router.refresh();
     }
-  }, [status, nextPath, router]);
+  }, [status, user, nextPath, router]);
 
   async function onSubmit(values: LoginFormValues) {
     setServerError(null);
 
     try {
-      await login(values);
-      router.push(nextPath);
+      const nextUser = await login(values);
+      router.push(resolvePostLoginPath(nextPath, nextUser.role));
       router.refresh();
     } catch (error) {
       setServerError(
@@ -51,8 +52,8 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
   }
 
   async function handleGoogleCredential(idToken: string) {
-    await loginWithGoogle(idToken);
-    router.push(nextPath);
+    const nextUser = await loginWithGoogle(idToken);
+    router.push(resolvePostLoginPath(nextPath, nextUser.role));
     router.refresh();
   }
 

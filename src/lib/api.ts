@@ -1,4 +1,5 @@
 import type {
+  AdminBooking,
   AdminDashboard,
   AdminPayment,
   AdminPaymentListQuery,
@@ -10,6 +11,10 @@ import type {
   BookingStatus,
   InitiatePaymentResult,
   LoginInput,
+  CreateNotificationInput,
+  Notification,
+  NotificationListQuery,
+  NotificationReadInput,
   OperatingHourWrite,
   OwnerBooking,
   OwnerDashboard,
@@ -19,10 +24,14 @@ import type {
   PaymentStatus,
   PlayerBooking,
   PlayerDashboard,
+  PlayerPayment,
+  PlayerPaymentListQuery,
   PublicTurfDetail,
   PublicTurfList,
   PublicTurfQuery,
   RegisterInput,
+  TurfImage,
+  TurfImageWriteInput,
   TurfOperatingHour,
   TurfStatus,
   TurfWriteInput,
@@ -448,6 +457,61 @@ export async function replaceOwnerTurfHours(
   return response.data.hours;
 }
 
+export async function createOwnerTurfImage(
+  turfId: string,
+  input: TurfImageWriteInput,
+): Promise<TurfImage> {
+  const response = await apiMutate<{ image: TurfImage }>(
+    `/owner/turfs/${encodeURIComponent(turfId)}/images`,
+    { body: input },
+  );
+  return response.data.image;
+}
+
+export async function updateOwnerTurfImage(
+  turfId: string,
+  imageId: string,
+  input: Partial<TurfImageWriteInput>,
+): Promise<TurfImage> {
+  const response = await apiMutate<{ image: TurfImage }>(
+    `/owner/turfs/${encodeURIComponent(turfId)}/images/${encodeURIComponent(imageId)}`,
+    { method: "PATCH", body: input },
+  );
+  return response.data.image;
+}
+
+export async function deleteOwnerTurfImage(
+  turfId: string,
+  imageId: string,
+): Promise<void> {
+  await apiMutate<{ message: string }>(
+    `/owner/turfs/${encodeURIComponent(turfId)}/images/${encodeURIComponent(imageId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function listPlayerPayments(
+  query: PlayerPaymentListQuery = {},
+): Promise<{ payments: PlayerPayment[]; meta: PaginationMeta }> {
+  const result = await apiList<PlayerPayment, "payments">(
+    "/payments",
+    "payments",
+    { limit: 10, ...withoutEmptyStrings(query) },
+  );
+  return { payments: result.items, meta: result.meta };
+}
+
+export async function listAdminBookings(
+  query: BookingListQuery = {},
+): Promise<{ bookings: AdminBooking[]; meta: PaginationMeta }> {
+  const result = await apiList<AdminBooking, "bookings">(
+    "/admin/bookings",
+    "bookings",
+    { limit: 10, ...withoutEmptyStrings(query) },
+  );
+  return { bookings: result.items, meta: result.meta };
+}
+
 export async function listUsers(
   query: UserListQuery = {},
 ): Promise<{ users: AdminUser[]; meta: PaginationMeta }> {
@@ -510,6 +574,55 @@ export async function updateAdminTurfStatus(
     { method: "PATCH", body: { status } },
   );
   return response.data.turf;
+}
+
+export async function listNotifications(
+  query: NotificationListQuery = {},
+): Promise<{ notifications: Notification[]; meta: PaginationMeta }> {
+  const result = await apiList<Notification, "notifications">(
+    "/notifications",
+    "notifications",
+    { limit: 10, ...withoutEmptyStrings(query) },
+  );
+  return { notifications: result.items, meta: result.meta };
+}
+
+export async function createNotification(
+  input: CreateNotificationInput,
+): Promise<Notification> {
+  const response = await apiMutate<{ notification: Notification }>("/notifications", {
+    body: input,
+  });
+  return response.data.notification;
+}
+
+export async function getNotification(
+  notificationId: string,
+): Promise<Notification> {
+  const response = await apiFetch<{ notification: Notification }>(
+    `/notifications/${encodeURIComponent(notificationId)}`,
+  );
+  return response.data.notification;
+}
+
+export async function markNotificationRead(
+  notificationId: string,
+  input: NotificationReadInput,
+): Promise<Notification> {
+  const response = await apiMutate<{ notification: Notification }>(
+    `/notifications/${encodeURIComponent(notificationId)}`,
+    { method: "PATCH", body: input },
+  );
+  return response.data.notification;
+}
+
+export async function deleteNotification(
+  notificationId: string,
+): Promise<void> {
+  await apiMutate<{ message: string }>(
+    `/notifications/${encodeURIComponent(notificationId)}`,
+    { method: "DELETE" },
+  );
 }
 
 export const BOOKING_STATUSES: BookingStatus[] = [

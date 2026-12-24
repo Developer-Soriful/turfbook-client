@@ -3,13 +3,16 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { LoaderCircle } from "lucide-react";
+import { LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { Modal, Notice } from "@/components/dashboard/dashboard-ui";
 import {
   createOwnerTurf,
+  createOwnerTurfImage,
+  deleteOwnerTurfImage,
   ApiError,
   replaceOwnerTurfHours,
   updateOwnerTurf,
+  updateOwnerTurfImage,
 } from "@/lib/api";
 import {
   formatMinuteForInput,
@@ -23,6 +26,7 @@ import { dayName, formatHourRange } from "@/lib/format";
 import type {
   OperatingHourWrite,
   OwnerTurf,
+  TurfImage,
   TurfOperatingHour,
 } from "@/types/api";
 
@@ -427,6 +431,297 @@ export function OwnerHoursModal({
               ) : null}
             </div>
           ))}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+const STORAGE_KEY_PATTERN =
+  /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+
+function sortImages(images: TurfImage[]): TurfImage[] {
+  return [...images].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+}
+
+export function OwnerImagesModal({
+  turf,
+  onClose,
+  onUpdated,
+}: {
+  turf: OwnerTurf;
+  onClose: () => void;
+  onUpdated: (images: TurfImage[]) => void;
+}) {
+  const [images, setImages] = useState<TurfImage[]>(() => sortImages(turf.images));
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [storageKey, setStorageKey] = useState("");
+  const [sortOrder, setSortOrder] = useState("0");
+  const [altText, setAltText] = useState("");
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function resetForm() {
+    setEditingId(null);
+    setStorageKey("");
+    setSortOrder(String(images.length));
+    setAltText("");
+    setError(null);
+  }
+
+  function startEdit(image: TurfImage) {
+    setEditingId(image.id);
+    setStorageKey(image.storageKey);
+    setSortOrder(String(image.sortOrder));
+    setAltText(image.altText ?? "");
+    setError(null);
+  }
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedKey = storageKey.trim();
+    const parsedOrder = Number(sortOrder);
+    const trimmedAlt = altText.trim();
+
+    if (!trimmedKey || !STORAGE_KEY_PATTERN.test(trimmedKey)) {
+      setError(
+        "Storage key must be a relative object key (e.g. turfs/field-1.jpg) without URLs or traversal.",
+      );
+      return;
+    }
+
+    if (!Number.isInteger(parsedOrder) || parsedOrder < 0 || parsedOrder > 100_000) {
+      setError("Sort order must be an integer between 0 and 100,000.");
+      return;
+    }
+
+    if (trimmedAlt.length > 200) {
+      setError("Alt text cannot exceed 200 characters.");
+      return;
+    }
+
+    setBusyKey(editingId ? `save:${editingId}` : "create");
+    setError(null);
+
+    try {
+      let nextImages: TurfImage[];
+
+      if (editingId) {
+        const updated = await updateOwnerTurfImage(turf.id, editingId, {
+          storageKey: trimmedKey,
+          sortOrder: parsedOrder,
+          altText: trimmedAlt.length > 0 ? trimmedAlt : null,
+        });
+        nextImages = sortImages(
+          images.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      } else {
+        const created = await createOwnerTurfImage(turf.id, {
+          storageKey: trimmedKey,
+          sortOrder: parsedOrder,
+          ...(trimmedAlt.length > 0 ? { altText: trimmedAlt } : {}),
+        });
+        nextImages = sortImages([...images, created]);
+      }
+
+      setImages(nextImages);
+      onUpdated(nextImages);
+      setEditingId(null);
+      setStorageKey("");
+      setSortOrder(String(nextImages.length));
+      setAltText("");
+    } catch (caughtError) {
+      setError(errorMessage(caughtError));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleDelete(image: TurfImage) {
+    if (
+      !window.confirm(
+        `Permanently delete image "${image.storageKey}"? This action cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+
+    setBusyKey(`delete:${image.id}`);
+    setError(null);
+
+    try {
+      await deleteOwnerTurfImage(turf.id, image.id);
+      const nextImages = images.filter((item) => item.id !== image.id);
+      setImages(nextImages);
+      onUpdated(nextImages);
+      if (editingId === image.id) {
+        setEditingId(null);
+        setStorageKey("");
+        setSortOrder(String(nextImages.length));
+        setAltText("");
+      }
+    } catch (caughtError) {
+      setError(errorMessage(caughtError));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title={`Manage images · ${turf.name}`}
+      description="Create, edit, and permanently delete image metadata for this turf."
+      onClose={onClose}
+      wide
+      footer={
+        <button
+          type="button"
+          className="btn-secondary px-5 py-2.5 text-sm"
+          onClick={onClose}
+          disabled={busyKey !== null}
+        >
+          Done
+        </button>
+      }
+    >
+      <div className="space-y-6">
+        {error ? <Notice tone="error">{error}</Notice> : null}
+
+        <form onSubmit={handleSubmit} className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-extrabold text-slate-900">
+              {editingId ? "Edit image metadata" : "Add image metadata"}
+            </h3>
+            {editingId ? (
+              <button
+                type="button"
+                className="text-xs font-bold text-slate-600 underline underline-offset-2 hover:text-slate-900"
+                onClick={resetForm}
+              >
+                Cancel edit
+              </button>
+            ) : null}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label htmlFor="turf-image-key" className="label-field">
+                Storage key
+              </label>
+              <input
+                id="turf-image-key"
+                type="text"
+                className="input-field"
+                placeholder="turfs/arena-main.jpg"
+                value={storageKey}
+                onChange={(event) => setStorageKey(event.target.value)}
+                disabled={busyKey !== null}
+              />
+            </div>
+            <div>
+              <label htmlFor="turf-image-order" className="label-field">
+                Sort order
+              </label>
+              <input
+                id="turf-image-order"
+                type="number"
+                min={0}
+                max={100000}
+                step={1}
+                className="input-field"
+                value={sortOrder}
+                onChange={(event) => setSortOrder(event.target.value)}
+                disabled={busyKey !== null}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="turf-image-alt" className="label-field">
+              Alt text (optional)
+            </label>
+            <input
+              id="turf-image-alt"
+              type="text"
+              maxLength={200}
+              className="input-field"
+              placeholder="Floodlit 7-a-side turf pitch at dusk"
+              value={altText}
+              onChange={(event) => setAltText(event.target.value)}
+              disabled={busyKey !== null}
+            />
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="btn-primary px-4 py-2 text-xs"
+              disabled={busyKey !== null}
+            >
+              {busyKey === "create" || busyKey?.startsWith("save:") ? (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : editingId ? (
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {editingId ? "Save image" : "Add image"}
+            </button>
+          </div>
+        </form>
+
+        <div className="space-y-2.5">
+          <h3 className="text-sm font-extrabold text-slate-900">
+            Saved images ({images.length})
+          </h3>
+          {images.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">
+              No image metadata attached to this turf yet.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {images.map((image) => {
+                const deleting = busyKey === `delete:${image.id}`;
+                return (
+                  <li
+                    key={image.id}
+                    className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-xs font-bold text-slate-900">
+                        {image.storageKey}
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Order: {image.sortOrder}
+                        {image.altText ? ` · ${image.altText}` : " · No alt text"}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        className="btn-secondary px-3 py-1.5 text-xs"
+                        onClick={() => startEdit(image)}
+                        disabled={busyKey !== null}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full border border-rose-200 bg-white px-3 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60"
+                        onClick={() => handleDelete(image)}
+                        disabled={busyKey !== null}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        {deleting ? "Deleting…" : "Delete"}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </div>
     </Modal>

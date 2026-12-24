@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   Clock3,
+  ImageIcon,
   MapPin,
   Pencil,
   Plus,
@@ -29,6 +30,7 @@ import {
 } from "@/components/dashboard/dashboard-ui";
 import {
   OwnerHoursModal,
+  OwnerImagesModal,
   OwnerTurfFormModal,
 } from "@/components/dashboard/owner-turf-modals";
 import {
@@ -119,6 +121,7 @@ export function OwnerDashboard() {
     turf: OwnerTurf | null;
   }>({ open: false, turf: null });
   const [hoursTurf, setHoursTurf] = useState<OwnerTurf | null>(null);
+  const [imagesTurf, setImagesTurf] = useState<OwnerTurf | null>(null);
   const [actionKey, setActionKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "info"; text: string } | null>(
     null,
@@ -665,6 +668,17 @@ export function OwnerDashboard() {
                             <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
                             Hours
                           </button>
+                          <button
+                            type="button"
+                            className="btn-secondary px-4 py-2 text-xs"
+                            onClick={() => {
+                              setActionError(null);
+                              setImagesTurf(turf);
+                            }}
+                          >
+                            <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                            Images ({turf.images.length})
+                          </button>
                           {turf.status === "DRAFT" ? (
                             <button
                               type="button"
@@ -884,6 +898,19 @@ export function OwnerDashboard() {
               text: `Weekly hours for "${updated.name}" were saved.`,
             });
             refresh();
+          }}
+        />
+      ) : null}
+
+      {imagesTurf ? (
+        <OwnerImagesModal
+          key={imagesTurf.id}
+          turf={imagesTurf}
+          onClose={() => setImagesTurf(null)}
+          onUpdated={(images) => {
+            const updated = { ...imagesTurf, images };
+            setImagesTurf(updated);
+            replaceTurf(updated);
           }}
         />
       ) : null}

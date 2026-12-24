@@ -13,9 +13,10 @@ import {
   registerSchema,
   type RegisterFormValues,
 } from "@/lib/auth-schemas";
+import { resolvePostLoginPath } from "@/lib/navigation";
 
 export function RegisterForm({ nextPath }: { nextPath: string }) {
-  const { register: registerAccount, loginWithGoogle, status } = useAuth();
+  const { user, register: registerAccount, loginWithGoogle, status } = useAuth();
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
   const {
@@ -28,18 +29,18 @@ export function RegisterForm({ nextPath }: { nextPath: string }) {
   });
 
   useEffect(() => {
-    if (status === "authenticated") {
-      router.replace(nextPath);
+    if (status === "authenticated" && user) {
+      router.replace(resolvePostLoginPath(nextPath, user.role));
       router.refresh();
     }
-  }, [status, nextPath, router]);
+  }, [status, user, nextPath, router]);
 
   async function onSubmit(values: RegisterFormValues) {
     setServerError(null);
 
     try {
-      await registerAccount(values);
-      router.push(nextPath);
+      const nextUser = await registerAccount(values);
+      router.push(resolvePostLoginPath(nextPath, nextUser.role));
       router.refresh();
     } catch (error) {
       setServerError(
@@ -51,8 +52,8 @@ export function RegisterForm({ nextPath }: { nextPath: string }) {
   }
 
   async function handleGoogleCredential(idToken: string) {
-    await loginWithGoogle(idToken);
-    router.push(nextPath);
+    const nextUser = await loginWithGoogle(idToken);
+    router.push(resolvePostLoginPath(nextPath, nextUser.role));
     router.refresh();
   }
 
