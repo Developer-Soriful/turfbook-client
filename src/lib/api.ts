@@ -1,5 +1,7 @@
 import type {
   AdminDashboard,
+  AdminPayment,
+  AdminPaymentListQuery,
   AdminTurf,
   AdminTurfListQuery,
   AdminUser,
@@ -486,6 +488,17 @@ export async function listAdminTurfs(
     ...withoutEmptyStrings(query),
   });
   return { turfs: result.items, meta: result.meta };
+}
+
+export async function listAdminPayments(
+  query: AdminPaymentListQuery = {},
+): Promise<{ payments: AdminPayment[]; meta: PaginationMeta }> {
+  const result = await apiList<AdminPayment, "payments">(
+    "/admin/payments",
+    "payments",
+    { limit: 10, ...withoutEmptyStrings(query) },
+  );
+  return { payments: result.items, meta: result.meta };
 }
 
 export async function updateAdminTurfStatus(

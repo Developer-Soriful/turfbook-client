@@ -28,8 +28,10 @@ import {
 import {
   ApiError,
   getAdminDashboard,
+  listAdminPayments,
   listAdminTurfs,
   listUsers,
+  PAYMENT_STATUSES,
   updateAdminTurfStatus,
   updateUserRole,
   updateUserStatus,
@@ -46,15 +48,18 @@ import {
 import { formatCurrency, roleLabel } from "@/lib/format";
 import type {
   AdminDashboard as AdminDashboardData,
+  AdminPayment,
+  AdminPaymentListQuery,
   AdminTurf,
   AdminUser,
   DashboardActivity,
   PaginationMeta,
+  PaymentStatus,
   TurfStatus,
   UserRole,
 } from "@/types/api";
 
-type AdminTab = "overview" | "users" | "turfs";
+type AdminTab = "overview" | "users" | "turfs" | "payments";
 
 const EMPTY_USER_META: PaginationMeta = {
   page: 1,
@@ -171,6 +176,18 @@ export function AdminDashboard() {
   const [turfLoading, setTurfLoading] = useState(true);
   const [turfError, setTurfError] = useState<string | null>(null);
 
+  const [payments, setPayments] = useState<AdminPayment[]>([]);
+  const [paymentMeta, setPaymentMeta] = useState<PaginationMeta>(EMPTY_USER_META);
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentSearchInput, setPaymentSearchInput] = useState("");
+  const [paymentSearch, setPaymentSearch] = useState("");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<PaymentStatus | "">("");
+  const [paymentSortBy, setPaymentSortBy] =
+    useState<NonNullable<AdminPaymentListQuery["sortBy"]>>("createdAt");
+  const [paymentSortOrder, setPaymentSortOrder] = useState<"asc" | "desc">("desc");
+  const [paymentLoading, setPaymentLoading] = useState(true);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+
   const [refreshKey, setRefreshKey] = useState(0);
   const [actionKey, setActionKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "info"; text: string } | null>(
@@ -277,6 +294,39 @@ export function AdminDashboard() {
     return () => window.clearTimeout(timer);
   }, [notice, actionError]);
 
+  useEffect(() => {
+    let active = true;
+
+    listAdminPayments({
+      page: paymentPage,
+      limit: 10,
+      search: paymentSearch || undefined,
+      status: paymentStatusFilter || undefined,
+      sortBy: paymentSortBy,
+      sortOrder: paymentSortOrder,
+    })
+      .then((result) => {
+        if (active) {
+          setPayments(result.payments);
+          setPaymentMeta(result.meta);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setPaymentError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setPaymentLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [paymentPage, paymentSearch, paymentStatusFilter, paymentSortBy, paymentSortOrder, refreshKey]);
+
   function refresh() {
     setDashboardLoading(true);
     setDashboardError(null);
@@ -284,6 +334,8 @@ export function AdminDashboard() {
     setUserError(null);
     setTurfLoading(true);
     setTurfError(null);
+    setPaymentLoading(true);
+    setPaymentError(null);
     setRefreshKey((value) => value + 1);
   }
 
@@ -297,6 +349,25 @@ export function AdminDashboard() {
     setTurfLoading(true);
     setTurfError(null);
     setTurfPage(nextPage);
+  }
+
+  function changePaymentPage(nextPage: number) {
+    setPaymentLoading(true);
+    setPaymentError(null);
+    setPaymentPage(nextPage);
+  }
+
+  function submitPaymentSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextSearch = paymentSearchInput.trim();
+    setPaymentLoading(true);
+    setPaymentError(null);
+    if (nextSearch === paymentSearch && paymentPage === 1) {
+      setRefreshKey((value) => value + 1);
+      return;
+    }
+    setPaymentSearch(nextSearch);
+    setPaymentPage(1);
   }
 
   function submitUserSearch(event: FormEvent<HTMLFormElement>) {
@@ -436,6 +507,7 @@ export function AdminDashboard() {
     { id: "overview", label: "Overview" },
     { id: "users", label: "Users", count: dashboard?.totalUsers },
     { id: "turfs", label: "Turfs", count: dashboard?.totalTurfs },
+    { id: "payments", label: "Payments" },
   ];
 
   return (
@@ -457,11 +529,13 @@ export function AdminDashboard() {
           type="button"
           className="btn-secondary w-fit px-5 py-2.5 text-sm"
           onClick={refresh}
-          disabled={dashboardLoading || userLoading || turfLoading}
+          disabled={dashboardLoading || userLoading || turfLoading || paymentLoading}
         >
           <RefreshCw
             className={`h-4 w-4 ${
-              dashboardLoading || userLoading || turfLoading ? "animate-spin" : ""
+              dashboardLoading || userLoading || turfLoading || paymentLoading
+                ? "animate-spin"
+                : ""
             }`}
             aria-hidden="true"
           />
@@ -1067,6 +1141,244 @@ export function AdminDashboard() {
                 meta={turfMeta}
                 onPageChange={changeTurfPage}
                 disabled={turfLoading}
+              />
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {tab === "payments" ? (
+        <section className="mt-6" role="tabpanel">
+          <div className="card p-5 sm:p-7">
+            <div>
+              <h2 className="text-xl font-extrabold tracking-tight text-slate-950">
+                Payment records
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Search, filter, and inspect all payment attempts across the platform.
+              </p>
+            </div>
+
+            <div className="mt-5 flex flex-col gap-3 lg:flex-row lg:items-center">
+              <form
+                onSubmit={submitPaymentSearch}
+                className="flex flex-1 gap-2"
+                role="search"
+              >
+                <div className="relative flex-1">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <label htmlFor="admin-payment-search" className="sr-only">
+                    Search payments
+                  </label>
+                  <input
+                    id="admin-payment-search"
+                    type="search"
+                    className="input-field h-11 pl-10"
+                    placeholder="Search by transaction ID, booking ID, player, or turf…"
+                    value={paymentSearchInput}
+                    onChange={(event) => setPaymentSearchInput(event.target.value)}
+                  />
+                </div>
+                <button type="submit" className="btn-primary px-4 py-2 text-sm">
+                  Search
+                </button>
+              </form>
+
+              <div className="flex flex-wrap gap-2">
+                <div>
+                  <label htmlFor="admin-payment-status" className="sr-only">
+                    Filter payments by status
+                  </label>
+                  <select
+                    id="admin-payment-status"
+                    className="input-field h-11 w-full min-w-44 sm:w-auto"
+                    value={paymentStatusFilter}
+                    onChange={(event) => {
+                      setPaymentLoading(true);
+                      setPaymentError(null);
+                      setPaymentStatusFilter(event.target.value as PaymentStatus | "");
+                      setPaymentPage(1);
+                    }}
+                  >
+                    <option value="">All statuses</option>
+                    {PAYMENT_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {paymentStatusMeta(status).label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="admin-payment-sort" className="sr-only">
+                    Sort payments
+                  </label>
+                  <select
+                    id="admin-payment-sort"
+                    className="input-field h-11 w-full min-w-44 sm:w-auto"
+                    value={`${paymentSortBy}:${paymentSortOrder}`}
+                    onChange={(event) => {
+                      const [sortBy, sortOrder] = event.target.value.split(":") as [
+                        NonNullable<AdminPaymentListQuery["sortBy"]>,
+                        "asc" | "desc",
+                      ];
+                      setPaymentLoading(true);
+                      setPaymentError(null);
+                      setPaymentSortBy(sortBy);
+                      setPaymentSortOrder(sortOrder);
+                      setPaymentPage(1);
+                    }}
+                  >
+                    <option value="createdAt:desc">Newest first</option>
+                    <option value="createdAt:asc">Oldest first</option>
+                    <option value="amount:desc">Highest amount</option>
+                    <option value="amount:asc">Lowest amount</option>
+                    <option value="verifiedAt:desc">Recently verified</option>
+                    <option value="status:asc">Status (A–Z)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5">
+              {paymentError ? (
+                <ErrorBlock message={paymentError} onRetry={refresh} />
+              ) : paymentLoading && payments.length === 0 ? (
+                <LoadingBlock label="Loading payments…" />
+              ) : payments.length === 0 ? (
+                <EmptyBlock
+                  title="No payments found"
+                  description="No payment records match the current search and filters."
+                  action={
+                    paymentSearch || paymentStatusFilter ? (
+                      <button
+                        type="button"
+                        className="btn-secondary px-4 py-2 text-xs"
+                        onClick={() => {
+                          setPaymentLoading(true);
+                          setPaymentError(null);
+                          setPaymentSearchInput("");
+                          setPaymentSearch("");
+                          setPaymentStatusFilter("");
+                          setPaymentPage(1);
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div
+                  className={`space-y-4 ${paymentLoading ? "opacity-60" : ""}`}
+                  aria-busy={paymentLoading}
+                >
+                  {payments.map((payment) => {
+                    const statusMeta = paymentStatusMeta(payment.status);
+                    const bookingMeta = bookingStatusMeta(payment.booking.status);
+
+                    return (
+                      <article
+                        key={payment.id}
+                        className="rounded-2xl border border-slate-200 bg-white p-5"
+                      >
+                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <StatusBadge
+                                label={statusMeta.label}
+                                tone={statusMeta.tone}
+                              />
+                              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">
+                                {payment.gateway}
+                              </span>
+                              <StatusBadge
+                                label={`Booking · ${bookingMeta.label}`}
+                                tone={bookingMeta.tone}
+                              />
+                            </div>
+
+                            <p className="mt-2.5 text-sm text-slate-700">
+                              Player:{" "}
+                              <span className="font-semibold text-slate-900">
+                                {payment.player.name}
+                              </span>
+                              <span className="text-slate-500">
+                                {" "}
+                                · {payment.player.email}
+                              </span>
+                            </p>
+                            <p className="mt-1 text-sm text-slate-600">
+                              Turf:{" "}
+                              <span className="font-semibold text-slate-800">
+                                {payment.booking.turf.name}
+                              </span>
+                              <span className="text-slate-500">
+                                {" "}
+                                · {payment.booking.turf.location}
+                              </span>
+                            </p>
+
+                            <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                              <div>
+                                <dt className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                                  Transaction ID
+                                </dt>
+                                <dd className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
+                                  {payment.transactionId ?? "—"}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                                  Booking ID
+                                </dt>
+                                <dd className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
+                                  {payment.bookingId}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                                  Created
+                                </dt>
+                                <dd className="mt-0.5 font-semibold text-slate-800">
+                                  {formatDateTime(payment.createdAt)}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                                  Verified
+                                </dt>
+                                <dd className="mt-0.5 font-semibold text-slate-800">
+                                  {formatDateTime(payment.verifiedAt)}
+                                </dd>
+                              </div>
+                            </dl>
+                          </div>
+
+                          <div className="shrink-0 lg:text-right">
+                            <p className="text-xs font-bold tracking-wide text-slate-400 uppercase">
+                              Amount
+                            </p>
+                            <p className="mt-1 text-xl font-black tracking-tight text-slate-950">
+                              {formatCurrency(payment.amount)}
+                            </p>
+                            <p className="text-xs font-semibold text-slate-500">
+                              {payment.currency}
+                            </p>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+              <PaginationControls
+                meta={paymentMeta}
+                onPageChange={changePaymentPage}
+                disabled={paymentLoading}
               />
             </div>
           </div>

@@ -271,6 +271,41 @@ export interface AdminTurfListQuery extends OwnerTurfListQuery {
   ownerId?: string;
 }
 
+export interface AdminPayment {
+  id: string;
+  bookingId: string;
+  transactionId: string | null;
+  gateway: "SSLCOMMERZ";
+  amount: number;
+  currency: string;
+  status: PaymentStatus;
+  verifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  booking: {
+    id: string;
+    status: BookingStatus;
+    startAt: string;
+    endAt: string;
+    turf: {
+      id: string;
+      name: string;
+      location: string;
+    };
+  };
+  player: BookingUserSummary;
+}
+
+export interface AdminPaymentListQuery {
+  page?: number;
+  limit?: number;
+  search?: string;
+  status?: PaymentStatus;
+  gateway?: "SSLCOMMERZ";
+  sortBy?: "createdAt" | "updatedAt" | "amount" | "status" | "verifiedAt";
+  sortOrder?: SortOrder;
+}
+
 export interface UserListQuery {
   page?: number;
   limit?: number;
